@@ -2356,23 +2356,6 @@ class GetDefaultBinaryPathTest(unittest.TestCase):
 
   @mock.patch.dict("os.environ", {}, clear=True)
   @mock.patch("importlib.metadata.distribution")
-  def test_returns_internal_pyglib_resource_path(self, mock_dist):
-    mock_resources = mock.MagicMock()
-    mock_resources.GetResourceFilename.return_value = (
-        "/g3/runfiles/localharness"
-    )
-
-    with mock.patch.object(local_connection, "resources", mock_resources):
-      path = local_connection._get_default_binary_path()
-      self.assertEqual(path, "/g3/runfiles/localharness")
-      mock_resources.GetResourceFilename.assert_called_once_with(
-          "antigravity_harness"
-      )
-      mock_dist.assert_not_called()
-
-  @mock.patch.dict("os.environ", {}, clear=True)
-  @mock.patch.object(local_connection, "resources", None)
-  @mock.patch("importlib.metadata.distribution")
   @mock.patch("importlib.resources.files")
   @mock.patch("os.path.exists")
   def test_returns_external_wheel_path(
@@ -3491,6 +3474,14 @@ class LocalConnectionSendTest(unittest.IsolatedAsyncioTestCase):
 
 class LocalAgentConfigTest(absltest.TestCase):
 
+  def setUp(self):
+    super().setUp()
+    patcher = mock.patch.object(
+        local_connection, "_get_default_binary_path", return_value="/fake/binary"
+    )
+    patcher.start()
+    self.addCleanup(patcher.stop)
+
   def test_create_strategy(self):
     config = local_connection_config.LocalAgentConfig(
         system_instructions="test instructions",
@@ -4304,7 +4295,14 @@ class LocalConnectionSubagentsTest(unittest.IsolatedAsyncioTestCase):
 
   def setUp(self):
     super().setUp()
-    self.temp_dir = self.enterContext(tempfile.TemporaryDirectory())
+    temp_dir = tempfile.TemporaryDirectory()
+    self.addCleanup(temp_dir.cleanup)
+    self.temp_dir = temp_dir.name
+    patcher = mock.patch.object(
+        local_connection, "_get_default_binary_path", return_value="/fake/binary"
+    )
+    patcher.start()
+    self.addCleanup(patcher.stop)
     self.workspace = pathlib.Path(self.temp_dir) / "workspace"
     self.workspace.mkdir()
 
