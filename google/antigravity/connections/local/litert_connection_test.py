@@ -165,6 +165,7 @@ sys.modules["litert_lm"] = mock_litert
 from google.antigravity.proto import localharness_pb2
 from google.antigravity import types
 from google.antigravity.connections.local import litert_connection
+from google.antigravity.connections.local import local_connection
 from google.antigravity.connections.local import litert_connection_config
 from google.antigravity.connections.local import litert_server
 
@@ -175,6 +176,15 @@ _urlopen_no_proxy = litert_connection._urlopen_no_proxy
 
 
 class LiteRTConnectionTest(unittest.IsolatedAsyncioTestCase):
+
+  def setUp(self):
+    super().setUp()
+    self.patcher = mock.patch(
+        "google.antigravity.connections.local.local_connection._get_default_binary_path",
+        return_value="/fake/binary",
+    )
+    self.patcher.start()
+    self.addCleanup(self.patcher.stop)
 
   @mock.patch("os.path.exists")
   @mock.patch("subprocess.Popen")
@@ -592,6 +602,10 @@ class LiteRTConnectionTest(unittest.IsolatedAsyncioTestCase):
     mock_engine_inst.__enter__.return_value = mock.MagicMock()
 
     with mock.patch.object(
+        local_connection.LocalConnectionStrategy, "__aenter__", return_value=None
+    ), mock.patch.object(
+        local_connection.LocalConnectionStrategy, "__aexit__", return_value=None
+    ), mock.patch.object(
         litert_connection, "litert_lm"
     ) as mock_lm, mock.patch.object(
         litert_connection.litert_server, "LiteRTOpenAIServer"
@@ -641,22 +655,32 @@ class LiteRTConnectionTest(unittest.IsolatedAsyncioTestCase):
 
   def test_litert_logging_defaults_to_silent(self):
     """Verify LiteRT logging defaults to SILENT (non-verbose)."""
-    with mock.patch.object(litert_connection, "litert_lm") as mock_litert_lm:
-      mock_litert_lm.LogSeverity.SILENT = 1000
-      mock_litert_lm.set_min_log_severity = mock.MagicMock()
-      config = litert_connection_config.LiteRTAgentConfig(
-          model_path="/tmp/model.litertlm",
-      )
-      config.create_strategy(
-          tool_runner=mock.MagicMock(),
-          hook_runner=mock.MagicMock(),
-      )
-      mock_litert_lm.set_min_log_severity.assert_called_with(1000)
+    root_logger = logging.getLogger()
+    package_logger = logging.getLogger("google.antigravity")
+    old_root_level = root_logger.level
+    old_package_level = package_logger.level
+    root_logger.setLevel(logging.WARNING)
+    package_logger.setLevel(logging.WARNING)
+    try:
+      with mock.patch.object(litert_connection, "litert_lm") as mock_litert_lm:
+        mock_litert_lm.LogSeverity = type("LogSeverity", (), {"SILENT": 1000})
+        mock_litert_lm.set_min_log_severity = mock.MagicMock()
+        config = litert_connection_config.LiteRTAgentConfig(
+            model_path="/tmp/model.litertlm",
+        )
+        config.create_strategy(
+            tool_runner=mock.MagicMock(),
+            hook_runner=mock.MagicMock(),
+        )
+        mock_litert_lm.set_min_log_severity.assert_called_with(1000)
+    finally:
+      root_logger.setLevel(old_root_level)
+      package_logger.setLevel(old_package_level)
 
   def test_litert_logging_verbose_when_debug_enabled(self):
     """Verify LiteRT log severity is VERBOSE when Python debug logging is enabled."""
     with mock.patch.object(litert_connection, "litert_lm") as mock_litert_lm:
-      mock_litert_lm.LogSeverity.VERBOSE = 0
+      mock_litert_lm.LogSeverity = type("LogSeverity", (), {"VERBOSE": 0})
       mock_litert_lm.set_min_log_severity = mock.MagicMock()
       logger = logging.getLogger("google.antigravity")
       old_level = logger.level
